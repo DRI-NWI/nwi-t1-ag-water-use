@@ -50,7 +50,7 @@ import nwi_config
 nwi_config.RunPaths.make = lambda self: self          # do not create the run folders here
 from gw_subsidy import basins, config as gcfg, crops, polaris_gee, soil_texture, subsidy, wtd_zonal  # noqa: E402
 
-TAN_PARAMS = Path("/Users/Sayantan.Majumdar@dri.edu/VSCode/nwi-gw-subsidy/Data/Inputs/tan2025_params.csv")
+TAN_PARAMS = Path(_common.CFG["inputs"]["tan_params_csv"])
 HA_TABLE = REPO / "docs" / "tables" / "ha_gw_subsidy_new_vs_ma.csv"
 
 
