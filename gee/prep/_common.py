@@ -29,7 +29,7 @@ DEFAULT_SUBSIDY_DIR = P.subsidy        # 04_gw_subsidy: field_params.parquet, ma
 
 # Models in the order the app lists them; Tan et al. (2025) is the one used in the run.
 MODELS = ["tan", "banta", "averianov", "shah"]
-DTW_PRODUCTS = {"new": "nv_dtw_parity_statewide_100m", "ma": "Ma et al. (2026), 100 m"}
+DTW_PRODUCTS = {"new": "handily_dtw_nv_parity_30m (30 m, 2026-10-21)", "run": "nv_dtw_parity_statewide_100m (100 m, 2026-10-08)", "ma": "Ma et al. (2026)"}
 
 
 def out_dir(arg):
