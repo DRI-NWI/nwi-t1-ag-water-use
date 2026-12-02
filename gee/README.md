@@ -2,9 +2,10 @@
 
 An Earth Engine app for checking the field groundwater-ET (GW-ET) subsidy of run
 `nwi_t1_final_20261018`. It compares the new depth-to-groundwater (DTW) map, the handily NV parity map at
-30 m, with the Ma et al. (2026) map on the same 30 m grid, and keeps the run's own values for reference.
-It is meant for finding where the two maps disagree, which fields are far from the wells the new map was
-trained on, and how the four f(d) models compare.
+30 m, with the Ma et al. (2026) map on the same 30 m grid. It is meant for finding where the two maps
+disagree, which fields are far from the wells the new map was trained on, and how the four f(d) models
+compare. The run's own subsidy values are not shown, since the new estimates will replace them in the run;
+the run's 100 m DTW map and its uncertainty stay as map layers.
 
 **Open it.** Paste [`nwi_gw_et_explorer_app.js`](nwi_gw_et_explorer_app.js) into the
 [Earth Engine Code Editor](https://code.earthengine.google.com) and press Run. It reads the
@@ -15,25 +16,24 @@ build its data, are in [`web/`](web/).
 The app started as a copy of the nwi-gw-subsidy app (`DRI-NWI/nwi-gw-subsidy`,
 `gee/nwi_gw_et_explorer_app.js` at commit 7262f69) and was then rewritten. The old app computed GW-ET per pixel from Earth Engine's OpenET, a 2020 CDL rooting-depth
 mask, and the Ma et al. map on the 2026-05-06 fields, so its numbers could not match the report.
-This app shows field results on the 2026-08-20 fields: the run's own values, and the run's code applied
-to the 30 m maps.
+This app shows field results on the 2026-08-20 fields: the run's code applied to the 30 m maps.
 
 ## What it shows
 
 | Control | What it does |
 |---|---|
 | f(d) model | Tan et al. (2025), the run's model (default); Banta (2000); Averianov (1956), p = 3; Shah et al. (2007) |
-| Colour fields by | Subsidy change (new − Ma), subsidy with each map (acre-ft/yr or % of ETa), f with each map, field-mean DTW with each map and with the run's map, and their differences, DTW uncertainty (sigma of the run's map), distance to the nearest training well, Tan with the new map − the run, model − Tan |
+| Colour fields by | Subsidy change (new − Ma), subsidy with each map (acre-ft/yr or % of ETa), f with each map, field-mean DTW with each map and with the run's map, and their differences, DTW uncertainty (sigma of the run's map), distance to the nearest training well, model − Tan |
 | Which fields | Irrigated in at least one year (the report's population, default) or all; Nevada only; only the fields the report compared (`MA_NV`: covered by the Nevada Ma file); only fields with a subsidy > 0.5 acre-ft/yr under either map |
 | Large changes only | Shows only fields with \|new − Ma\| at or above the slider value (acre-ft/yr) |
 | No well data | Shows only fields at least the slider value (km) from the nearest training well |
-| Summary line and CSV | Number of fields shown, their subsidy with each map, and a CSV download of those fields (with the run's Tan value) |
+| Summary line and CSV | Number of fields shown, their subsidy with each map, and a CSV download of those fields |
 | Layers | New DTW (30 m), Ma et al. DTW (30 m grid), their difference, the new map minus the run's map, sigma, f for each 30 m pixel inside fields, distance to the nearest training well, training wells, all gwx wells, HA change, HA outlines |
-| Click a field | Water right, crop, soil, Tan parameters, DTW with every map, nearest wells, f and subsidy for every model with both maps, the run's own Tan values, f against depth for this field, and the 41-year subsidy series |
+| Click a field | Water right, crop, soil, Tan parameters, DTW with every map, nearest wells, f and subsidy for every model with both maps, f against depth for this field, and the 41-year subsidy and ETa series (irrigated years) |
 | Click a well | The well's depth to water and every map at its pixel |
-| Click an HA | Totals for every model with both maps, the run's value and the report's Ma value, DTW, fields far from wells, the annual series, and the fields with the largest change |
+| Click an HA | Totals for every model with both maps, DTW, fields far from wells, the annual subsidy and ETa series of its irrigated fields, and the fields with the largest change |
+| Only the subsidy and ETa time series | A clicked field or HA shows just its name and its annual chart: subsidy (new and Ma) on the left axis and ETa on the right |
 | HAs with the largest change | Ranked increases and decreases for the selected model |
-| Checks against the report | The run's values against the report's numbers (exact), with the 30 m numbers next to them |
 
 ## What the numbers are
 

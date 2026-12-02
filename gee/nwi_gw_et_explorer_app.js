@@ -14,8 +14,8 @@
 //     2026-10-21). f and subsidy for every model with it, and with Ma et al. on the same 30 m grid, are
 //     computed with the run's code (scripts/gw_subsidy) on the same 2026-08-20 fields. Ma et al. is
 //     wtd_nevada.tif in Nevada and the dataset's other state files (community catalog HRES-WTD) elsewhere.
-//   * The run's own Tan values (F_RUN_TAN, S_RUN_TAN) were made with its 2026-10-08 100 m map. They
-//     reproduce README.md and docs/tables/ha_gw_subsidy_new_vs_ma.csv exactly and are shown for reference.
+//   * The run used the 2026-10-08 100 m build of the same DTW model. That map and its uncertainty (sigma) are
+//     kept as layers to compare the maps; the run's own subsidy values are not shown.
 //
 // Tables and rasters are built by gee/prep/ (01-07) and checked by gee/prep/08_check_assets.py.
 // This file was first copied unchanged from
@@ -38,13 +38,6 @@ var ASSET = {
 var YEAR_MIN = 1985;
 var YEAR_MAX = 2025;
 
-// Report values the checks panel compares against (README.md, docs/GW_SUBSIDY.md, Fig. 11). The report
-// used the run's 2026-10-08 map, so only the run's own values are expected to match exactly.
-var REPORT = {
-  subsidyAll: 34733, etaAll: 1423458, nCovered: 16225, coveredNew: 24184, coveredMa: 18563,
-  medianDtwNew: 7.2, medianDtwMa: 7.4
-};
-
 // f(d) models. Tan is the run's model and the default.
 var MODELS = [
   {key: 'TAN',   label: 'Tan et al. (2025): the run\'s model'},
@@ -55,6 +48,7 @@ var MODELS = [
 var MODEL_LABEL = {};
 var MODEL_KEY = {};
 MODELS.forEach(function (m) { MODEL_LABEL[m.key] = m.label; MODEL_KEY[m.label] = m.key; });
+var MODEL_NAME = {TAN: 'Tan', BANTA: 'Banta', AVER: 'Averianov', SHAH: 'Shah'};   // short, for chart titles
 var AVERIANOV_P = 3.0;  // scripts/gw_subsidy/config.py
 var SHAH_EPS = 0.02;
 
@@ -112,8 +106,6 @@ var FIELD_VARS = [
    prop: function () { return 'DTW_SIG_M'; }},
   {key: 'well',   label: 'Distance to nearest training well (km)', brk: BRK_DIST, pal: PAL_DIST,
    prop: function () { return 'WT_DIST_KM'; }},
-  {key: 'vsRun',  label: 'Tan subsidy, new DTW - the run (report) (acre-ft/yr)', brk: BRK_CHG, pal: PAL_DIV,
-   calc: function (ft) { return ee.Number(ft.get('S_NEW_TAN')).subtract(ee.Number(ft.get('S_RUN_TAN'))); }},
   {key: 'vsTan',  label: 'Model - Tan, new DTW (acre-ft/yr)', brk: BRK_CHG, pal: PAL_DIV,
    calc: function (ft, m) {
      return ee.Number(ft.get('S_NEW_' + m)).subtract(ee.Number(ft.get('S_NEW_TAN')));
@@ -215,6 +207,8 @@ var state = {
   opacity: 0.75,
   zoom: 6,
   selected: null,
+  selKind: null,             // what `selected` is: 'field', 'ha' or 'well'
+  tsOnly: false,             // a selected field or HA shows only its annual subsidy and ETa
   layers: {
     'Fields (coloured)': true,
     'DTW, new (handily 30 m)': false,
@@ -284,9 +278,8 @@ leftPanel.add(ui.Label('NWI GW-ET Subsidy Explorer', {
 }));
 leftPanel.add(small(
   'Internal check of the field groundwater-ET subsidy in run ' + RUN_ID + ' (2026-08-20 fields). New DTW: ' +
-  'handily parity, 30 m (2026-10-21), against Ma et al. (2026) on the same grid, with the run\'s own values ' +
-  '(its 2026-10-08 map) for reference. Values are 1985-2025 means over irrigated field-years, acre-ft/yr. ' +
-  'Click a field, a well or a hydrographic area (HA).', '#333'));
+  'handily parity, 30 m (2026-10-21), against Ma et al. (2026) on the same grid. Values are 1985-2025 means ' +
+  'over irrigated field-years, acre-ft/yr. Click a field, a well or a hydrographic area (HA).', '#333'));
 
 // --- model and colouring
 leftPanel.add(header('Model and map'));
@@ -302,8 +295,7 @@ var varSelect = ui.Select({
 });
 leftPanel.add(ui.Panel([ui.Label('Colour fields by', {margin: '6px 4px 0 0', fontSize: '12px'}), varSelect],
   ui.Panel.Layout.flow('horizontal'), {stretch: 'horizontal'}));
-leftPanel.add(small('Every value with the new DTW and with Ma et al. is computed with the run\'s code; the run\'s ' +
-  'own Tan values (its 2026-10-08 map) are shown for reference (see Notes).'));
+leftPanel.add(small('Every value with the new DTW and with Ma et al. is computed with the run\'s code (see Notes).'));
 
 // --- filters
 leftPanel.add(header('Which fields'));
@@ -370,10 +362,14 @@ leftPanel.add(legendPanel);
 
 // --- click results
 leftPanel.add(header('Selection'));
+leftPanel.add(ui.Checkbox({label: 'Only the subsidy and ETa time series', value: state.tsOnly,
+  style: {fontSize: '12px', margin: '1px 0'},
+  onChange: function (v) { state.tsOnly = v; reshowSelection(); }}));
 var statusLabel = small('Click the map.');
 leftPanel.add(statusLabel);
 var infoPanel = ui.Panel({style: {margin: '0'}});
 leftPanel.add(infoPanel);
+var panelSeq = 0;   // counts selections; query results that come back after a newer selection are dropped
 
 // --- rankings, checks, notes, references (collapsible)
 function collapsible(title, build) {
@@ -391,7 +387,6 @@ function collapsible(title, build) {
   return {body: body, rebuild: function () { if (built) { body.clear(); build(body); } }};
 }
 var rankSection = collapsible('HAs with the largest change (selected model)', buildRanking);
-var checkSection = collapsible('Checks against the report', buildChecks);
 collapsible('Notes: what the numbers are', buildNotes);
 collapsible('References', buildReferences);
 
@@ -535,7 +530,7 @@ function updateSummary() {
   });
   var cols = ['NWI_ID', 'STATE', 'HYD_AREA', 'HA_NAME', 'SRC', 'CROP_LBL', 'ACRES', 'N_IRR_YRS', 'ETA_AF',
     'DTW_NEW_M', 'DTW_MA_M', 'DTW_RUN_M', 'DTW_SIG_M', 'WT_DIST_KM', 'WT_N5KM', 'F_NEW_' + m, 'F_MA_' + m,
-    'S_NEW_' + m, 'S_MA_' + m, 'D_' + m, 'S_RUN_TAN'];
+    'S_NEW_' + m, 'S_MA_' + m, 'D_' + m];
   var link = ui.Label('Preparing CSV of these fields...', {fontSize: '11px', margin: '0 0 2px 0'});
   summaryPanel.add(link);
   fc.select(cols).getDownloadURL('CSV', cols, 'nwi_gw_subsidy_fields_' + m, function (url, err) {
@@ -557,16 +552,20 @@ function row(cells, bold) {
 function showField(feature) {
   infoPanel.clear();
   state.selected = feature;
+  state.selKind = 'field';
+  var seq = ++panelSeq;
   refreshHighlight();
   statusLabel.setValue('Field selected.');
   var loading = small('Loading field...');
   infoPanel.add(loading);
   ee.Feature(feature).toDictionary().evaluate(function (p, err) {
+    if (seq !== panelSeq) return;   // a newer selection has replaced this one
     infoPanel.remove(loading);
     if (err || !p) { infoPanel.add(small('Query failed: ' + err)); return; }
     var m = state.model;
     infoPanel.add(ui.Label(p.NWI_ID + ': ' + haTitle(p.HA_NAME, p.HYD_AREA) + ', ' + p.STATE,
       {fontWeight: 'bold', fontSize: '13px', margin: '2px 0'}));
+    if (state.tsOnly) { addFieldYearChart(p, m, seq); return; }
     infoPanel.add(small('Water right: ' + (SRC_TEXT[p.IRR_SRC] || '-') + (p.SRC_ASSUMED ? ' (assumed; no NV record)' : '') +
       '.  Crop: ' + p.CROP_LBL + '.  ' + fmt(p.ACRES, 1) + ' acres.  Irrigated in ' + p.N_IRR_YRS + ' of 41 years.'));
     var tex = p.TEXTURE || ('none sampled; Ma et al. used ' + (p.TEXTURE_MA || '-'));
@@ -585,13 +584,10 @@ function showField(feature) {
       infoPanel.add(row([mm[1] + (k === m ? ' *' : ''), fmt(p['F_NEW_' + k], 3), fmt(p['F_MA_' + k], 3),
         fmt(p['S_NEW_' + k], 1), fmt(p['S_MA_' + k], 1), fmt(p['S_NEW_' + k] - p['S_MA_' + k], 1)], k === m));
     });
-    infoPanel.add(row(['Tan, the run (report)', fmt(p.F_RUN_TAN, 3), '', fmt(p.S_RUN_TAN, 1), '', ''], false));
-    infoPanel.add(row(['Tan, run\'s map recomputed', fmt(p.F_R08_TAN, 3), '', fmt(p.S_R08_TAN, 1), '', ''], false));
     infoPanel.add(small('Field f = coverage-weighted mean of f over the 30 m pixels touching the field ' +
-      '(not f at the mean depth). The run used its 2026-10-08 100 m map; "recomputed" is this app\'s inputs on that ' +
-      'map, so its gap to the run is the recomputation error and its gap to Tan above is the effect of the new map.'));
+      '(not f at the mean depth).'));
     infoPanel.add(fCurveChart(p, m));
-    addFieldYearChart(p, m);
+    addFieldYearChart(p, m, seq);
   });
 }
 
@@ -639,34 +635,45 @@ function fCurveChart(p, m) {
   });
 }
 
-// Annual subsidy, new vs Ma, for the selected model (one axis; the field's ETa is in the text above).
-// For Tan the run's own values are added as a grey reference line.
-function addFieldYearChart(p, m) {
+// Options for an annual chart of subsidy (left axis: new DTW, Ma et al.) with ETa as the third series, on a
+// right-hand axis: the subsidy is under 5% of ETa for most HAs and many fields, so on one axis it would lie flat
+// along zero. Both axes start at 0. ETa is in neutral ink because it is the same with every DTW map. `points`
+// marks each year, so a field's isolated irrigated years show.
+function subsidyEtaOptions(title, points) {
+  var ps = points ? 3 : 0;
+  return {
+    title: title, height: 240,
+    hAxis: {title: 'Year', format: '####', ticks: [1985, 1995, 2005, 2015, 2025]},
+    vAxes: {0: {title: 'Subsidy (acre-ft)', viewWindow: {min: 0}},
+            1: {title: 'ETa (acre-ft)', format: 'short', viewWindow: {min: 0}}},
+    series: {0: {color: '#2a78d6', pointSize: ps}, 1: {color: '#eb6834', pointSize: ps},
+             2: {color: '#52514e', pointSize: ps, targetAxisIndex: 1}},
+    interpolateNulls: false, legend: {position: 'bottom'}, chartArea: {width: '68%'}
+  };
+}
+
+// Annual subsidy, new vs Ma, for the selected model, with the field's annual ETa on the right axis.
+// Columns of the query: YEAR, IRR, S_NEW_<model>, S_MA_<model>, ETA_AF.
+function addFieldYearChart(p, m, seq) {
   var note = small('Loading the 41 years...');
   infoPanel.add(note);
   fieldYears.filter(ee.Filter.eq('NWI_ID', p.NWI_ID)).sort('YEAR')
-    .reduceColumns(ee.Reducer.toList().repeat(5), ['YEAR', 'IRR', 'S_NEW_' + m, 'S_MA_' + m, 'S_RUN_TAN'])
+    .reduceColumns(ee.Reducer.toList().repeat(5), ['YEAR', 'IRR', 'S_NEW_' + m, 'S_MA_' + m, 'ETA_AF'])
     .get('list').evaluate(function (L, err) {
+      if (seq !== panelSeq) return;
       infoPanel.remove(note);
       if (err || !L) { infoPanel.add(small('Annual query failed: ' + err)); return; }
-      var withRun = m === 'TAN';
       var cols = [{id: 'y', label: 'Year', type: 'number'},
                   {id: 'n', label: 'New DTW', type: 'number'},
-                  {id: 'm', label: 'Ma et al.', type: 'number'}];
-      if (withRun) cols.push({id: 'r', label: 'The run (report)', type: 'number'});
+                  {id: 'm', label: 'Ma et al.', type: 'number'},
+                  {id: 'e', label: 'ETa (right axis)', type: 'number'}];
       var rows = L[0].map(function (y, i) {
         var irr = L[1][i] === 1;
-        var c = [{v: y}, {v: irr ? L[2][i] : null}, {v: irr ? L[3][i] : null}];
-        if (withRun) c.push({v: irr ? L[4][i] : null});
-        return {c: c};
+        return {c: [{v: y}, {v: irr ? L[2][i] : null}, {v: irr ? L[3][i] : null}, {v: irr ? L[4][i] : null}]};
       });
-      infoPanel.add(ui.Chart({cols: cols, rows: rows}, 'LineChart', {
-        title: 'Annual subsidy, ' + MODEL_LABEL[m] + ' (acre-ft; gaps = not irrigated)', height: 210,
-        hAxis: {title: 'Year', format: '####'}, vAxis: {title: 'acre-ft', viewWindow: {min: 0}},
-        series: {0: {color: '#2a78d6', pointSize: 3}, 1: {color: '#eb6834', pointSize: 3},
-                 2: {color: '#898781', lineDashStyle: [4, 3]}},
-        interpolateNulls: false, legend: {position: 'bottom'}, chartArea: {width: '78%'}
-      }));
+      infoPanel.add(small('Annual series: gaps are years IrrMapper does not count as irrigated, which the subsidy leaves out.'));
+      infoPanel.add(ui.Chart({cols: cols, rows: rows}, 'LineChart',
+        subsidyEtaOptions('Annual subsidy and ETa, ' + MODEL_NAME[m], true)));
     });
 }
 
@@ -675,61 +682,59 @@ function addFieldYearChart(p, m) {
 function showHa(feature) {
   infoPanel.clear();
   state.selected = feature;
+  state.selKind = 'ha';
+  var seq = ++panelSeq;
   refreshHighlight();
   statusLabel.setValue('Hydrographic area selected.');
   var loading = small('Loading HA...');
   infoPanel.add(loading);
   ee.Feature(feature).toDictionary().evaluate(function (p, err) {
+    if (seq !== panelSeq) return;   // a newer selection has replaced this one
     infoPanel.remove(loading);
     if (err || !p) { infoPanel.add(small('Query failed: ' + err)); return; }
     var m = state.model;
     infoPanel.add(ui.Label(haTitle(p.HA_NAME, p.HYD_AREA), {fontWeight: 'bold', fontSize: '13px', margin: '2px 0'}));
+    if (state.tsOnly) { addHaYearChart(p, m, seq); return; }
     infoPanel.add(small(fmt(p.N_FIELDS) + ' fields, ' + fmt(p.N_IRR) + ' irrigated in at least one year; ETa ' +
       fmt(p.ETA_AF) + ' acre-ft/yr.  Fields with a Tan subsidy > 0.5 acre-ft/yr: new ' + fmt(p.N_SUB_NEW) +
-      ', Ma ' + fmt(p.N_SUB_MA) + ', the run ' + fmt(p.N_SUB_RUN) + '.'));
+      ', Ma ' + fmt(p.N_SUB_MA) + '.'));
     infoPanel.add(small('Acre-weighted field DTW (fields covered by both maps, ' + fmt(p.N_COVER) + '): new ' +
       fmt(p.DTW_NEW_M, 2) + ' m, Ma ' + fmt(p.DTW_MA_M, 2) + ' m.'));
     infoPanel.add(small('Training wells: median distance from irrigated fields ' + fmt(p.MED_WT_KM, 1) + ' km; ' +
-      fmt(p.N_FAR5) + ' fields > 5 km away, with Tan subsidy new ' + fmt(p.S_NEW_TAN_FAR5) + ', Ma ' +
-      fmt(p.S_MA_TAN_FAR5) + ', the run ' + fmt(p.S_RUN_TAN_FAR5) + ' acre-ft/yr.'));
-    infoPanel.add(row(['Model (acre-ft/yr)', 'new', 'Ma', 'new - Ma', 'report'], true));
+      fmt(p.N_FAR5) + ' fields > 5 km away, with Tan subsidy new ' + fmt(p.S_NEW_TAN_FAR5) + ' and Ma ' +
+      fmt(p.S_MA_TAN_FAR5) + ' acre-ft/yr.'));
+    infoPanel.add(row(['Model (acre-ft/yr)', 'new', 'Ma', 'new - Ma'], true));
     [['TAN', 'Tan'], ['BANTA', 'Banta'], ['AVER', 'Averianov'], ['SHAH', 'Shah']].forEach(function (mm) {
       var k = mm[0];
-      infoPanel.add(row([mm[1] + (k === m ? ' *' : ''), fmt(p['S_NEW_' + k]), fmt(p['S_MA_' + k]), fmt(p['D_' + k]),
-        k === 'TAN' ? 'Ma ' + fmt(p.S_MA_TAN_RPT) : ''], k === m));
+      infoPanel.add(row([mm[1] + (k === m ? ' *' : ''), fmt(p['S_NEW_' + k]), fmt(p['S_MA_' + k]), fmt(p['D_' + k])], k === m));
     });
-    infoPanel.add(row(['Tan, the run (report)', fmt(p.S_RUN_TAN), '', '', ''], false));
-    infoPanel.add(row(['Tan, run\'s map recomputed', fmt(p.S_R08_TAN), '', '', ''], false));
-    infoPanel.add(small('"report" = docs/tables/ha_gw_subsidy_new_vs_ma.csv, made with the run\'s 2026-10-08 map and Ma et al. ' +
-      'on its 100 m grid; this app uses the new 30 m map and Ma et al. on that grid.'));
-    addHaYearChart(p, m);
-    addTopFields(p, m);
+    addHaYearChart(p, m, seq);
+    addTopFields(p, m, seq);
   });
 }
 
-function addHaYearChart(p, m) {
+// The HA's annual subsidy over its irrigated field-years, new vs Ma, with its annual ETa on the right axis.
+function addHaYearChart(p, m, seq) {
   haYears.filter(ee.Filter.eq('HYD_AREA', p.HYD_AREA)).sort('YEAR')
-    .reduceColumns(ee.Reducer.toList().repeat(4), ['YEAR', 'S_NEW_' + m, 'S_MA_' + m, 'S_RUN_TAN']).get('list')
+    .reduceColumns(ee.Reducer.toList().repeat(4), ['YEAR', 'S_NEW_' + m, 'S_MA_' + m, 'ETA_AF']).get('list')
     .evaluate(function (L, err) {
-      if (err || !L || !L[0].length) return;
-      var withRun = m === 'TAN';
-      var data = [withRun ? ['Year', 'New DTW', 'Ma et al.', 'The run (report)'] : ['Year', 'New DTW', 'Ma et al.']];
-      L[0].forEach(function (y, i) { data.push(withRun ? [y, L[1][i], L[2][i], L[3][i]] : [y, L[1][i], L[2][i]]); });
-      infoPanel.add(ui.Chart(data, 'LineChart', {
-        title: 'Annual subsidy, irrigated fields, ' + MODEL_LABEL[m] + ' (acre-ft)', height: 200,
-        hAxis: {format: '####'}, vAxis: {viewWindow: {min: 0}},
-        series: {0: {color: '#2a78d6'}, 1: {color: '#eb6834'}, 2: {color: '#898781', lineDashStyle: [4, 3]}},
-        legend: {position: 'bottom'}, chartArea: {width: '78%'}
-      }));
+      if (seq !== panelSeq) return;
+      if (err || !L) { infoPanel.add(small('Annual query failed: ' + err)); return; }
+      if (!L[0].length) { infoPanel.add(small('No field here was irrigated in any year, so there are no annual series.')); return; }
+      var data = [['Year', 'New DTW', 'Ma et al.', 'ETa (right axis)']];
+      L[0].forEach(function (y, i) { data.push([y, L[1][i], L[2][i], L[3][i]]); });
+      infoPanel.add(ui.Chart(data, 'LineChart',
+        subsidyEtaOptions('Annual subsidy and ETa, irrigated fields, ' + MODEL_NAME[m], false)));
     });
 }
 
-function addTopFields(p, m) {
+function addTopFields(p, m, seq) {
   var top = fieldsAll.filter(ee.Filter.eq('HYD_AREA', p.HYD_AREA)).filter(ee.Filter.gt('N_IRR_YRS', 0))
     .map(function (f) { return f.set('absD', ee.Number(f.get('D_' + m)).abs()); })
     .sort('absD', false).limit(8);
   top.reduceColumns(ee.Reducer.toList().repeat(4), ['NWI_ID', 'D_' + m, 'S_NEW_' + m, 'WT_DIST_KM']).get('list')
     .evaluate(function (L, err) {
+      if (seq !== panelSeq) return;
       if (err || !L || !L[0].length) return;
       infoPanel.add(small('Fields with the largest change (click to open):', '#333'));
       L[0].forEach(function (id, i) {
@@ -755,9 +760,12 @@ function selectField(id) {
 function showWell(feature) {
   infoPanel.clear();
   state.selected = feature;
+  state.selKind = 'well';
+  var seq = ++panelSeq;
   refreshHighlight();
   statusLabel.setValue('Training well selected.');
   ee.Feature(feature).toDictionary().evaluate(function (p, err) {
+    if (seq !== panelSeq) return;   // a newer selection has replaced this one
     if (err || !p) { infoPanel.add(small('Query failed: ' + err)); return; }
     infoPanel.add(ui.Label('Training well ' + p.canonical_id, {fontWeight: 'bold', fontSize: '13px', margin: '2px 0'}));
     infoPanel.add(small('Source ' + p.source + ', role ' + p.role + ', confinement ' + p.confine + '.'));
@@ -767,6 +775,12 @@ function showWell(feature) {
       fmt(p.run_minus_well_m, 2) + ' m.'));
     infoPanel.add(small('Both handily maps were fitted to these wells, so their differences here are not an independent check.'));
   });
+}
+
+// Redraws the panel of the selected field or HA (a well's panel never changes).
+function reshowSelection() {
+  if (state.selKind === 'field') showField(state.selected);
+  else if (state.selKind === 'ha') showHa(state.selected);
 }
 
 // === CLICK HANDLER =================================================================
@@ -786,6 +800,8 @@ map.onClick(function (coords) {
     if (r.ha) { showHa(ha); return; }
     infoPanel.clear();
     state.selected = null;
+    state.selKind = null;
+    panelSeq++;
     refreshHighlight();
     statusLabel.setValue('Nothing here.');
   });
@@ -818,39 +834,6 @@ function buildRanking(body) {
   });
 }
 
-function buildChecks(body) {
-  body.add(small('Computed now from the app\'s tables (Tan) and compared with the report (README.md, docs/GW_SUBSIDY.md).'));
-  var irr = fieldsAll.filter(ee.Filter.gt('N_IRR_YRS', 0));
-  // The report's Ma file (wtd_nevada.tif) covered Nevada only; its comparison used the fields that file
-  // covers (MA_NV = 1), not the out-of-state fields this app fills from the other state files.
-  var cov = irr.filter(ee.Filter.eq('MA_NV', 1));
-  var sumAll = irr.reduceColumns(ee.Reducer.sum().repeat(4), ['S_RUN_TAN', 'ETA_AF', 'S_R08_TAN', 'S_NEW_TAN']).get('sum');
-  var sumCov = cov.reduceColumns(ee.Reducer.sum().repeat(2), ['S_NEW_TAN', 'S_MA_TAN']).get('sum');  // new map, Ma
-  var med = cov.reduceColumns(ee.Reducer.median().repeat(2), ['DTW_NEW_M', 'DTW_MA_M']).get('median');
-  ee.Dictionary({a: sumAll, c: sumCov, n: cov.size(), md: med}).evaluate(function (r, err) {
-    if (err) { body.add(small('Checks failed: ' + err)); return; }
-    function line(text, app, rep, dec, exact) {
-      var same = Number(app).toFixed(dec || 0) === Number(rep).toFixed(dec || 0);
-      body.add(row([text, fmt(app, dec), fmt(rep, dec), exact ? (same ? 'same' : 'DIFFERS') : (same ? 'same' : 'see note')], false));
-    }
-    body.add(row(['', 'app', 'report', ''], true));
-    line('Tan, the run, all fields', r.a[0], REPORT.subsidyAll, 0, true);
-    line('ETa, irrigated field-years', r.a[1], REPORT.etaAll, 0, true);
-    line('Tan, run\'s map recomputed', r.a[2], REPORT.subsidyAll, 0, false);
-    line('Tan, new DTW, all fields', r.a[3], REPORT.subsidyAll, 0, false);
-    line('Fields the report compared', r.n, REPORT.nCovered, 0, false);
-    line('Those fields, Tan, new DTW', r.c[0], REPORT.coveredNew, 0, false);
-    line('Those fields, Tan, Ma et al.', r.c[1], REPORT.coveredMa, 0, false);
-    line('Median field DTW, new (m)', r.md[0], REPORT.medianDtwNew, 1, false);
-    line('Median field DTW, Ma (m)', r.md[1], REPORT.medianDtwMa, 1, false);
-    body.add(small('The run\'s own values match exactly. The report used the run\'s 2026-10-08 100 m map with Ma et al. ' +
-      'on that grid; this app uses the new 30 m map with Ma et al. on the 30 m grid, so the other lines are not expected to ' +
-      'match. "Run\'s map recomputed" applies this app\'s inputs to the run\'s map: its gap to the run (+0.75%) is the ' +
-      'recomputation error, mostly growing-season ETo in Lovelock Valley (073), Carson Desert (101) and Marys River (042). ' +
-      '"Fields the report compared" are those the report\'s Ma file (wtd_nevada.tif, Nevada only) covers (MA_NV = 1).'));
-  });
-}
-
 function buildNotes(body) {
   [
     'Subsidy: each month min(f x ETa, max(ETa - effective precipitation, 0)); summed over field-years that ' +
@@ -863,17 +846,14 @@ function buildNotes(body) {
       'shallower than 16 m have f = 0 (for Shah too, as in the run).',
     'New DTW: handily NV parity map at 30 m, gs://ucrc-wtd/handily/nv/handily_dtw_nv_parity_30m.tif (2026-10-21). ' +
       'Every value with it is computed with the run\'s code on the 2026-08-20 fields from the GeoPackage the run used.',
-    'The run (the report) used the 2026-10-08 statewide 100 m build of the same model; its own Tan values are ' +
-      'F_RUN_TAN and S_RUN_TAN. The same code with this app\'s inputs on that map totals 34,993 acre-ft/yr against ' +
-      'the run\'s 34,733 (+0.75%): the recomputation error. The run\'s ETo export and its copy of the map exist only ' +
-      'on the run computer. The uncertainty layer (sigma) is that build\'s; the bucket has none for the 30 m map.',
+    'The run\'s map is the 2026-10-08 statewide 100 m build of the same model, the one the run used; it is kept to ' +
+      'compare the maps. Its uncertainty layer (sigma) is shown because the bucket has none for the 30 m map.',
     'Ma et al. (2026): wtd_nevada.tif (24 m) averaged onto the new map\'s 30 m grid. That file covers Nevada ' +
       'only; elsewhere the dataset\'s other state files (community catalog, projects/sat-io/open-datasets/HRES-WTD), ' +
       'averaged the same way, fill every pixel the new map has, so every field has a Ma value. MA_NV = 1 marks the ' +
-      'fields wtd_nevada.tif covers, the set the report compared ("Only fields the report compared"). The report ' +
-      'averaged Ma onto the run\'s 100 m grid, which hides narrow shallow areas: on those fields Tan with Ma gives ' +
-      '18,563 acre-ft/yr on that grid against 28,568 on the 30 m grid. On the other 2,814 irrigated fields, almost all outside ' +
-      'Nevada, Ma gives 1,586 acre-ft/yr against 7,536 with the new map. The Ma et al. data are CC BY-NC-ND 4.0.',
+      'fields wtd_nevada.tif covers, the set the report compared ("Only fields the report compared"). On the other ' +
+      '2,814 irrigated fields, almost all outside Nevada, Ma gives 1,586 acre-ft/yr against 7,536 with the new map. ' +
+      'The Ma et al. data are CC BY-NC-ND 4.0.',
     'Training wells: the 9,448 wells the handily NV parity model was trained on ' +
       '(handily_wells_train_nv_parity.csv, dated 2026-10-21): 8,628 NDWR well-log depths and 820 monitoring ' +
       'wells. Distances are from the field boundary (0 = a well inside the field). The new map is within a median ' +

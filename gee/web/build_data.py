@@ -88,14 +88,19 @@ for code, g in hy.groupby('HYD_AREA'):
     g = g.sort_values('YEAR')
     hys[code] = {k: r(g[k], 2) for k in ['ETA_AF'] + [c for c in g.columns if c.startswith('S_')]}
 
-fy = pd.read_parquet(SRC / 'field_year_gw_subsidy.parquet', columns=['NWI_ID', 'YEAR', 'IRR', 'S_NEW_TAN', 'S_MA_TAN', 'S_RUN_TAN'])
+fy = pd.read_parquet(SRC / 'field_year_gw_subsidy.parquet',
+                     columns=['NWI_ID', 'YEAR', 'IRR', 'ETA_AF', 'S_NEW_TAN', 'S_MA_TAN', 'S_RUN_TAN'])
 keep = set(f.loc[(f.N_IRR_YRS > 0) & ((f.S_NEW_TAN > 0.5) | (f.S_MA_TAN > 0.5) | (f.S_RUN_TAN > 0.5)), 'NWI_ID'])
 fy = fy[fy.NWI_ID.isin(keep)].sort_values(['NWI_ID', 'YEAR'])
 fys = {}
 for fid, g in fy.groupby('NWI_ID'):
     irr = g.IRR.to_numpy(bool)
-    fys[fid] = {k: [round(v, 3) if i else None for v, i in zip(g[c], irr)]
-                for k, c in (('n', 'S_NEW_TAN'), ('m', 'S_MA_TAN'), ('r', 'S_RUN_TAN'))}
+    fys[fid] = {k: [round(v, d) if i else None for v, i in zip(g[c], irr)]
+                for k, c, d in (('n', 'S_NEW_TAN', 3), ('m', 'S_MA_TAN', 3), ('r', 'S_RUN_TAN', 3), ('e', 'ETA_AF', 2))}
+# a field's ETa is the sum over its irrigated years / 41, so the annual ETa must add back up to it
+eta_mean = f.set_index('NWI_ID').ETA_AF
+err = max(abs(sum(v for v in s['e'] if v is not None) / 41 - eta_mean[fid]) for fid, s in fys.items())
+assert err < 0.01, ('annual ETa', err)
 
 w = gpd.read_parquet(WELLS).to_crs(5070)
 wells = {'id': w.canonical_id.tolist(), 'mon': [1 if x == 'monitoring' else 0 for x in w.role], 'src': w.source.tolist(),

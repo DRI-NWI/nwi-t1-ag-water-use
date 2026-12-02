@@ -15,12 +15,12 @@ python build_outlines.py "<OneDrive>/RESERVOIR - GIS/nevada_agricultural_field_b
     ../../outputs/gee_app/app/ha_gw_subsidy.parquet $DATA
 ```
 
-Then publish the page with the eight files in `data/` (about 18 MB).
+Then publish the page with the eight files in `data/` (about 19 MB).
 
 | File | Content |
 |---|---|
 | `fields.json` | One array per column, one entry per field (29,338), in `NWI_ID` order |
-| `field_years.json` | Annual Tan subsidy (new map, Ma et al., the run) for fields with more than 0.5 acre-ft/yr under any of them; loaded when a field is opened |
+| `field_years.json` | Annual Tan subsidy (new map, Ma et al., the run) and ETa, irrigated years only, for fields with more than 0.5 acre-ft/yr under any of them; loaded when a field is opened |
 | `has.json`, `ha_years.json` | HA totals and annual HA totals |
 | `wells.json` | The 9,448 training wells, with every map at each well |
 | `meta.json` | Lookup lists, totals from `app_summary.json`, and the outlines' provenance |

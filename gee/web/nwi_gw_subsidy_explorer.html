@@ -113,6 +113,7 @@ select, input[type="search"] { width: 100%; padding: 6px 8px; border: 1px solid 
 
 .detail h3 { margin: 0; font-family: var(--font-display); font-stretch: 88%; font-weight: 700; font-size: 18px; text-wrap: balance; }
 .detail .sub { color: var(--muted); font-size: 12.5px; margin: 2px 0 8px; }
+.detail .tsonly { margin-bottom: 10px; }
 .mono { font-family: var(--font-mono); font-size: 0.95em; }
 dl.facts { display: grid; grid-template-columns: 118px 1fr; gap: 3px 10px; margin: 0 0 10px; font-size: 13px; }
 dl.facts dt { color: var(--muted); }
@@ -144,7 +145,7 @@ details > div { margin-top: 8px; }
 <div class="app">
   <header class="top">
     <h1>NWI GW-ET Subsidy Explorer</h1>
-    <div class="run">Run <code>nwi_t1_final_20261018</code> · fields of 2026-08-20 · new DTW: handily parity, 30 m (2026-10-21), vs Ma et al. (2026) on the same grid · the run's own values for reference · 1985–2025 means over irrigated field-years, acre-ft/yr</div>
+    <div class="run">Run <code>nwi_t1_final_20261018</code> · fields of 2026-08-20 · new DTW: handily parity, 30 m (2026-10-21), vs Ma et al. (2026) on the same grid · 1985–2025 means over irrigated field-years, acre-ft/yr</div>
   </header>
   <div class="main">
     <aside class="panel" id="panel">
@@ -178,12 +179,14 @@ details > div { margin-top: 8px; }
           <label class="check"><input type="checkbox" id="lwell" checked> Training wells of the new DTW map</label>
         </div>
       </section>
-      <section class="detail" id="detail" aria-live="polite">
-        <h2>Selection</h2>
-        <p class="note">Click a field, a training well or a hydrographic area on the map.</p>
+      <section class="detail" aria-labelledby="h-sel">
+        <h2 id="h-sel">Selection</h2>
+        <label class="check tsonly"><input type="checkbox" id="tsonly"> Only the subsidy and ETa time series</label>
+        <div id="detail" aria-live="polite">
+          <p class="note">Click a field, a training well or a hydrographic area on the map.</p>
+        </div>
       </section>
       <details id="rank"><summary>Hydrographic areas with the largest change</summary><div id="rankbody"></div></details>
-      <details id="chk"><summary>Checks against the report</summary><div id="chkbody"></div></details>
       <details><summary>Notes: what the numbers are</summary><div class="notes" id="notes"></div></details>
     </aside>
     <div class="mapwrap" id="mapwrap">
@@ -202,7 +205,6 @@ details > div { margin-top: 8px; }
 'use strict';
 
 // ---------- constants -------------------------------------------------------------------------
-var REPORT = { subsidyAll: 34733, etaAll: 1423458, nCovered: 16225, coveredNew: 24184, coveredMa: 18563, medianNew: 7.2, medianMa: 7.4, rLog: 0.68 };
 var MODELS = [
   { key: 'TAN', label: 'Tan et al. (2025), used in the run' },
   { key: 'BANTA', label: 'Banta (2000) linear' },
@@ -244,7 +246,6 @@ function fmt(x, d) {
 function sfmt(x, d) { return (x > 0 ? '+' : '') + fmt(x, d); }
 function haTitle(i) { var n = H.name[i] ? H.name[i].replace(/([a-z])([A-Z])/g, '$1 $2') : '?'; return n + ' (' + H.code[i] + ')'; }
 function tok(name) { return getComputedStyle(document.documentElement).getPropertyValue(name).trim(); }
-function median(a) { if (!a.length) return NaN; var s = a.slice().sort(function (p, q) { return p - q; }); var m = s.length >> 1; return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2; }
 
 // ---------- data ---------------------------------------------------------------------------------
 var F, H, W, HY, META, FY = null, N = 0;
@@ -378,8 +379,6 @@ var VARS = [
     get: function (i) { return col.sg[i]; } },
   { key: 'well', label: 'Distance to the nearest training well', unit: 'km', scale: 'vio', brk: [1, 2, 5, 10, 20],
     get: function (i) { return col.wt[i]; } },
-  { key: 'vsRun', label: 'Tan, new DTW − the run (report)', unit: 'acre-ft/yr', scale: 'div', brk: [-100, -10, -1, 1, 10, 100], signed: true,
-    get: function (i) { return col.sn_TAN[i] - col.sr[i]; } },
   { key: 'vsTan', label: 'Model − Tan, new DTW', unit: 'acre-ft/yr', scale: 'div', brk: [-100, -10, -1, 1, 10, 100], signed: true,
     get: function (i, m) { return sn(m)[i] - col.sn_TAN[i]; } }
 ];
@@ -402,7 +401,8 @@ function tokenFor(scaleKey, c) { var s = SCALES[scaleKey]; return 'var(' + s.tok
 
 // ---------- state ---------------------------------------------------------------------------------
 var S = { model: 'TAN', v: 'chg', pop: 'irr', nv: false, cov: false, sub: false, minChg: 0, minKm: 0,
-          ha: true, haFill: false, wells: true, sel: null };
+          ha: true, haFill: false, wells: true, sel: null,
+          tsOnly: false };   // a selected field or HA shows only its annual subsidy and ETa
 var shown = new Int32Array(0), shownCls = new Uint8Array(0), matchIdx = new Int32Array(0);
 var nvCode = -1;
 
@@ -683,8 +683,8 @@ function clickAt(px, py) {
 
 // ---------- panel: summary, legend ---------------------------------------------------------------------------
 function updateSummary() {
-  var m = S.model, n = 0, s1 = 0, s2 = 0, e = 0, sr = 0;
-  for (var j = 0; j < matchIdx.length; j++) { var i = matchIdx[j]; n++; s1 += sn(m)[i]; s2 += sm(m)[i]; e += col.eta[i]; sr += col.sr[i]; }
+  var m = S.model, n = 0, s1 = 0, s2 = 0, e = 0;
+  for (var j = 0; j < matchIdx.length; j++) { var i = matchIdx[j]; n++; s1 += sn(m)[i]; s2 += sm(m)[i]; e += col.eta[i]; }
   var box = $('summary'); box.textContent = '';
   var head = el('div', { class: 'big' });
   head.appendChild(el('b', null, fmt(n))); head.appendChild(document.createTextNode(' fields match the filters'));
@@ -700,7 +700,7 @@ function updateSummary() {
   });
   box.appendChild(nums);
   box.appendChild(el('div', { class: 'note' }, MODEL_NAME[m] + ', acre-ft/yr. ' + fmt(100 * s1 / Math.max(e, 1e-9), 2) + '% vs ' +
-    fmt(100 * s2 / Math.max(e, 1e-9), 2) + '% of their ETa (' + fmt(e) + ' acre-ft/yr). The run (report), Tan: ' + fmt(sr) + '.'));
+    fmt(100 * s2 / Math.max(e, 1e-9), 2) + '% of their ETa (' + fmt(e) + ' acre-ft/yr).'));
   var row = el('div', { class: 'btnrow' });
   var copy = el('button', { class: 'btn', type: 'button' }, 'Copy these fields as CSV');
   var msg = el('span', { class: 'note' });
@@ -709,13 +709,13 @@ function updateSummary() {
 }
 function copyCsv(msg) {
   var m = S.model, head = ['NWI_ID', 'STATE', 'HYD_AREA', 'HA_NAME', 'WATER_RIGHT', 'ACRES', 'N_IRR_YRS', 'ETA_AF', 'DTW_NEW_M', 'DTW_MA_M', 'DTW_RUN_M', 'DTW_SIGMA_M',
-    'WT_DIST_KM', 'F_NEW_' + m, 'F_MA_' + m, 'S_NEW_' + m, 'S_MA_' + m, 'CHANGE_' + m, 'S_RUN_TAN'];
+    'WT_DIST_KM', 'F_NEW_' + m, 'F_MA_' + m, 'S_NEW_' + m, 'S_MA_' + m, 'CHANGE_' + m];
   var lines = [head.join(',')];
   for (var j = 0; j < matchIdx.length; j++) {
     var i = matchIdx[j];
     lines.push([col.id[i], META.states[col.st[i]], H.code[col.ha[i]], H.name[col.ha[i]], (SRC[col.src[i]] || '').replace(/,/g, ''), col.ac[i], col.ni[i],
       col.eta[i], nz(col.dn[i]), nz(col.dm[i]), nz(col.dr[i]), nz(col.sg[i]), nz(col.wt[i]), col['fn_' + m][i], col['fm_' + m][i],
-      sn(m)[i], sm(m)[i], +(sn(m)[i] - sm(m)[i]).toFixed(4), col.sr[i]].join(','));
+      sn(m)[i], sm(m)[i], +(sn(m)[i] - sm(m)[i]).toFixed(4)].join(','));
   }
   var text = lines.join('\n');
   function fallback() {
@@ -750,7 +750,6 @@ function updateLegend() {
 // ---------- detail panels ---------------------------------------------------------------------------------------
 function renderDetailEmpty() {
   var d = $('detail'); d.textContent = '';
-  d.appendChild(el('h2', null, 'Selection'));
   d.appendChild(el('p', { class: 'note' }, 'Click a field, a training well or a hydrographic area on the map.'));
 }
 function facts(rows) {
@@ -774,9 +773,9 @@ function selectField(i, zoom) {
   }
   requestDraw();
   var d = $('detail'); d.textContent = '';
-  d.appendChild(el('h2', null, 'Selection'));
   var h3 = el('h3'); h3.appendChild(el('span', { class: 'mono' }, col.id[i])); d.appendChild(h3);
   d.appendChild(el('div', { class: 'sub' }, haTitle(col.ha[i]) + ' · ' + META.states[col.st[i]]));
+  if (S.tsOnly) { annualField(i, d); return; }
   var tex = col.tx[i] >= 0 ? META.textures[col.tx[i]] : (col.txm[i] >= 0 ? 'not sampled for the new map (Ma used ' + META.textures[col.txm[i]] + ')' : '–');
   d.appendChild(facts([
     ['Water right', (SRC[col.src[i]] || '–') + (col.as[i] ? ', assumed (no Nevada record)' : '')],
@@ -797,13 +796,10 @@ function selectField(i, zoom) {
     return { on: k === S.model, cells: [MODEL_NAME[k], fmt(col['fn_' + k][i], 3), col.mc[i] ? fmt(col['fm_' + k][i], 3) : '–',
       fmt(col['sn_' + k][i], 1), col.mc[i] ? fmt(smv, 1) : '–', sfmt(col['sn_' + k][i] - smv, 1)] };
   });
-  rows.push({ cells: ['Tan, the run (report)', fmt(col.fr[i], 3), '', fmt(col.sr[i], 1), '', ''] });
-  rows.push({ cells: ['Tan, run\'s map recomputed', fmt(col.f08[i], 3), '', fmt(col.s08[i], 1), '', ''] });
   d.appendChild(table(['Model', 'f new', 'f Ma', 'New', 'Ma', 'Change'], rows));
-  d.appendChild(el('div', { class: 'note' }, 'Subsidy in acre-ft/yr. Field f is the coverage-weighted mean of f over the 30 m pixels touching the field, not f at the mean depth. The run used its 2026-10-08 100 m map; "recomputed" is this page\'s inputs on that map, so its gap to the run is the recomputation error and its gap to Tan above is the effect of the new map.'));
+  d.appendChild(el('div', { class: 'note' }, 'Subsidy in acre-ft/yr. Field f is the coverage-weighted mean of f over the 30 m pixels touching the field, not f at the mean depth.'));
   d.appendChild(fCurveChart(i));
-  var holder = el('div'); d.appendChild(holder);
-  annualField(i, holder);
+  annualField(i, d);
 }
 
 function fOf(model, x, dd, de, p) {
@@ -817,7 +813,10 @@ function fOf(model, x, dd, de, p) {
   return Math.pow((de - x) / span, p);
 }
 
-// line chart: one y axis, shared crosshair, legend for 2+ series, table view
+function seriesMax(list) { var m = 0; list.forEach(function (se) { se.values.forEach(function (v) { if (v !== null && v > m) m = v; }); }); return m; }
+
+// line chart: shared crosshair, legend for 2+ series, table view. One y axis with gridlines, plus a right-hand
+// axis with its own ticks for series marked `right`; both start at 0.
 function lineChart(opts) {
   var wrap = el('div', { class: 'chart' });
   wrap.appendChild(el('div', { class: 'ct' }, opts.title));
@@ -832,18 +831,28 @@ function lineChart(opts) {
     });
     wrap.appendChild(leg);
   }
-  var Wd = 360, Hd = opts.height || 170, L = 46, R = 10, T = 8, B = 26;
+  var left = opts.series.filter(function (se) { return !se.right; }), right = opts.series.filter(function (se) { return se.right; });
+  var Wd = 360, Hd = opts.height || 170, L = 46, R = right.length ? 46 : 10, T = 8, B = 26;
   var xs = opts.x, xmin = opts.xmin !== undefined ? opts.xmin : xs[0], xmax = opts.xmax !== undefined ? opts.xmax : xs[xs.length - 1];
-  var ymax = opts.ymax;
-  if (ymax === undefined) { ymax = 0; opts.series.forEach(function (s) { s.values.forEach(function (v) { if (v !== null && v > ymax) ymax = v; }); }); }
+  var ymax = opts.ymax === undefined ? seriesMax(left) : opts.ymax;
   var step = niceStep(ymax / 4 || 1), ytop = Math.max(step, Math.ceil(ymax / step) * step);
+  var ymaxR = seriesMax(right), stepR = niceStep(ymaxR / 4 || 1), ytopR = Math.max(stepR, Math.ceil(ymaxR / stepR) * stepR);
   var X = function (v) { return L + (v - xmin) / (xmax - xmin || 1) * (Wd - L - R); };
   var Y = function (v) { return T + (1 - v / ytop) * (Hd - T - B); };
+  var YR = function (v) { return T + (1 - v / ytopR) * (Hd - T - B); };
   var s = svg('svg', { viewBox: '0 0 ' + Wd + ' ' + Hd, role: 'img', 'aria-label': opts.title });
   for (var t = 0; t <= ytop + 1e-9; t += step) {
     var gl = svg('line', { x1: L, x2: Wd - R, y1: Y(t), y2: Y(t), 'stroke-width': 1 }); gl.style.stroke = t === 0 ? 'var(--axis)' : 'var(--grid)'; s.appendChild(gl);
     var tl = svg('text', { x: L - 6, y: Y(t) + 3.5, 'text-anchor': 'end', 'font-size': 10 }); tl.style.fill = 'var(--axis-ink)'; tl.style.fontVariantNumeric = 'tabular-nums';
     tl.textContent = fmt(t, step < 1 ? (step < 0.1 ? 2 : 1) : 0); s.appendChild(tl);
+  }
+  if (right.length) {   // right-hand axis: a line with its own ticks, no gridlines
+    var ax = svg('line', { x1: Wd - R, x2: Wd - R, y1: T, y2: Hd - B, 'stroke-width': 1 }); ax.style.stroke = 'var(--axis)'; s.appendChild(ax);
+    for (var tr = 0; tr <= ytopR + 1e-9; tr += stepR) {
+      var tk = svg('line', { x1: Wd - R, x2: Wd - R + 4, y1: YR(tr), y2: YR(tr), 'stroke-width': 1 }); tk.style.stroke = 'var(--axis)'; s.appendChild(tk);
+      var rl = svg('text', { x: Wd - R + 7, y: YR(tr) + 3.5, 'text-anchor': 'start', 'font-size': 10 }); rl.style.fill = 'var(--axis-ink)'; rl.style.fontVariantNumeric = 'tabular-nums';
+      rl.textContent = fmt(tr, stepR < 1 ? (stepR < 0.1 ? 2 : 1) : 0); s.appendChild(rl);
+    }
   }
   (opts.xticks || []).forEach(function (xt) {
     var tx = svg('text', { x: X(xt), y: Hd - 8, 'text-anchor': 'middle', 'font-size': 10 }); tx.style.fill = 'var(--axis-ink)'; tx.textContent = opts.xfmt ? opts.xfmt(xt) : xt; s.appendChild(tx);
@@ -855,18 +864,19 @@ function lineChart(opts) {
     if (rf.dash) ln.setAttribute('stroke-dasharray', '4 3');
     s.appendChild(ln);
   });
-  opts.series.forEach(function (se) {
+  right.concat(left).forEach(function (se) {   // right-axis series underneath
+    var Ys = se.right ? YR : Y, top = se.right ? ytopR : ytop;
     var d = '', pen = false;
     se.values.forEach(function (v, k) {
       if (v === null || !isFinite(v)) { pen = false; return; }
-      d += (pen ? 'L' : 'M') + X(xs[k]).toFixed(1) + ' ' + Y(Math.min(v, ytop)).toFixed(1); pen = true;
+      d += (pen ? 'L' : 'M') + X(xs[k]).toFixed(1) + ' ' + Ys(Math.min(v, top)).toFixed(1); pen = true;
     });
     var p = svg('path', { d: d, fill: 'none', 'stroke-width': 2, 'stroke-linejoin': 'round', 'stroke-linecap': 'round' }); p.style.stroke = se.color;
     if (se.dash) p.setAttribute('stroke-dasharray', '5 4');
     s.appendChild(p);
     if (se.dots) se.values.forEach(function (v, k) {
       var isolated = v !== null && (k === 0 || se.values[k - 1] === null) && (k === se.values.length - 1 || se.values[k + 1] === null);
-      if (isolated) { var c = svg('circle', { cx: X(xs[k]), cy: Y(v), r: 3 }); c.style.fill = se.color; s.appendChild(c); }
+      if (isolated) { var c = svg('circle', { cx: X(xs[k]), cy: Ys(v), r: 3 }); c.style.fill = se.color; s.appendChild(c); }
     });
   });
   var cross = svg('line', { y1: T, y2: Hd - B, 'stroke-width': 1, visibility: 'hidden' }); cross.style.stroke = 'var(--axis-ink)'; s.appendChild(cross);
@@ -922,20 +932,33 @@ function fCurveChart(i) {
     dec: 3, tableEvery: 10, height: 150 });
 }
 
-function annualField(i, holder) {
+// Annual charts put ETa on a right-hand axis: the subsidy is under 5% of ETa for most HAs and many fields, so on
+// one axis it would lie flat along zero. ETa is drawn in neutral ink because it is the same with every DTW map.
+function etaSeries(values, dots) { return { name: 'ETa (right axis)', color: 'var(--curve)', values: values, dots: dots, right: true }; }
+
+// data/field_years.json is fetched once, when a field is first opened
+var FYload = null;
+function loadFieldYears() {
+  if (!FYload) FYload = load('field_years').then(function (d) { FY = d; }, function (err) { FYload = null; throw err; });
+  return FYload;
+}
+function annualField(i, d) {
+  var holder = el('div'); d.appendChild(holder);
   var go = function () {
     var rec = FY[col.id[i]];
-    if (!rec) { holder.appendChild(el('p', { class: 'note' }, 'Annual series are included for fields with a Tan subsidy over 0.5 acre-ft/yr with the new map, Ma et al. or the run. This field has ' + fmt(col.sn_TAN[i], 2) + ' (new), ' + fmt(col.sm_TAN[i], 2) + ' (Ma) and ' + fmt(col.sr[i], 2) + ' (the run).')); return; }
-    holder.appendChild(lineChart({ title: 'Annual subsidy, Tan (acre-ft)', sub: 'Gaps are years IrrMapper does not count as irrigated; the report leaves them out.',
-      x: YEARS, series: [{ name: 'New DTW', color: 'var(--new)', values: rec.n, dots: true },
-        { name: 'Ma et al.', color: 'var(--ma)', values: col.mc[i] ? rec.m : rec.m.map(function () { return null; }), dots: true, missing: 'not irrigated or no map' },
-        { name: 'The run (report)', color: 'var(--axis-ink)', values: rec.r, dash: true }],
-      xticks: [1985, 1995, 2005, 2015, 2025], xname: 'Year', dec: 1 }));
+    if (!rec) { holder.appendChild(el('p', { class: 'note' }, 'Annual subsidy and ETa series are included for fields with a Tan subsidy over 0.5 acre-ft/yr with the new map or Ma et al. This field has ' + fmt(col.sn_TAN[i], 2) + ' (new) and ' + fmt(col.sm_TAN[i], 2) + ' (Ma).')); return; }
+    var series = [{ name: 'New DTW', color: 'var(--new)', values: rec.n, dots: true },
+      { name: 'Ma et al.', color: 'var(--ma)', values: col.mc[i] ? rec.m : rec.m.map(function () { return null; }), dots: true, missing: 'not irrigated or no map' }];
+    if (rec.e) series.push(etaSeries(rec.e, true));
+    holder.appendChild(lineChart({ title: 'Annual subsidy' + (rec.e ? ' and ETa' : '') + ', Tan (acre-ft)',
+      sub: (rec.e ? 'Subsidy on the left axis, ETa on the right. ' : '') + 'Gaps are years IrrMapper does not count as irrigated, which the subsidy leaves out.',
+      x: YEARS, series: series, xticks: [1985, 1995, 2005, 2015, 2025], xname: 'Year', dec: 1, height: 190 }));
+    if (!rec.e) holder.appendChild(el('p', { class: 'note' }, 'This copy of the data has no annual ETa. Reload the page to see it.'));
   };
   if (FY) go();
   else {
     var wait = el('p', { class: 'note' }, 'Loading annual series…'); holder.appendChild(wait);
-    load('field_years').then(function (d) { FY = d; holder.removeChild(wait); if (S.sel && S.sel.type === 'field' && S.sel.i === i) go(); })
+    loadFieldYears().then(function () { holder.removeChild(wait); if (holder.isConnected) go(); })   // not if the panel was redrawn
       .catch(function (err) { wait.textContent = err.message; });
   }
 }
@@ -945,30 +968,22 @@ function selectHa(h, zoom) {
   if (zoom) fitTo([HG.x0[h], HG.y0[h], HG.x1[h], HG.y1[h]], 40);
   requestDraw();
   var m = S.model, d = $('detail'); d.textContent = '';
-  d.appendChild(el('h2', null, 'Selection'));
   d.appendChild(el('h3', null, haTitle(h)));
   d.appendChild(el('div', { class: 'sub' }, 'Hydrographic area'));
+  if (S.tsOnly) { annualHa(h, d); return; }
   d.appendChild(facts([
     ['Fields', fmt(H.nf[h]) + ' in the layer, ' + fmt(H.ni[h]) + ' irrigated in at least one year'],
     ['ETa', fmt(H.eta[h]) + ' acre-ft/yr'],
-    ['With a subsidy', fmt(H.nsn[h]) + ' fields (new), ' + fmt(H.nsm[h]) + ' (Ma), ' + fmt(H.nsr[h]) + ' (the run); Tan, over 0.5 acre-ft/yr'],
+    ['With a subsidy', fmt(H.nsn[h]) + ' fields (new), ' + fmt(H.nsm[h]) + ' (Ma); Tan, over 0.5 acre-ft/yr'],
     ['Depth to water', 'new ' + fmt(H.dn[h], 2) + ' m, Ma ' + fmt(H.dm[h], 2) + ' m (acre-weighted, ' + fmt(H.ncov[h]) + ' fields both maps cover)'],
-    ['Training wells', 'median ' + fmt(H.medwt[h], 1) + ' km from irrigated fields; ' + fmt(H.nfar5[h]) + ' fields over 5 km away carry ' + fmt(H.sfar5n[h]) + ' acre-ft/yr (new), ' + fmt(H.sfar5m[h]) + ' (Ma) and ' + fmt(H.sfar5r[h]) + ' (the run)']
+    ['Training wells', 'median ' + fmt(H.medwt[h], 1) + ' km from irrigated fields; ' + fmt(H.nfar5[h]) + ' fields over 5 km away carry ' + fmt(H.sfar5n[h]) + ' acre-ft/yr (new) and ' + fmt(H.sfar5m[h]) + ' (Ma)']
   ]));
   var rows = ['TAN', 'BANTA', 'AVER', 'SHAH'].map(function (k) {
-    return { on: k === m, cells: [MODEL_NAME[k], fmt(H['sn_' + k][h]), fmt(H['sm_' + k][h]), sfmt(H['sn_' + k][h] - H['sm_' + k][h]), k === 'TAN' ? fmt(H.sm_rpt[h]) : ''] };
+    return { on: k === m, cells: [MODEL_NAME[k], fmt(H['sn_' + k][h]), fmt(H['sm_' + k][h]), sfmt(H['sn_' + k][h] - H['sm_' + k][h])] };
   });
-  rows.push({ cells: ['Tan, the run (report)', fmt(H.sr[h]), '', '', ''] });
-  rows.push({ cells: ['Tan, run\'s map recomputed', fmt(H.s08[h]), '', '', ''] });
-  d.appendChild(table(['Model', 'New', 'Ma', 'Change', 'Ma, report'], rows));
-  d.appendChild(el('div', { class: 'note' }, 'Acre-ft/yr. "Ma, report" is docs/tables/ha_gw_subsidy_new_vs_ma.csv, made with the run\'s 2026-10-08 map and Ma et al. on its 100 m grid; this page uses the new 30 m map and Ma et al. on that grid (see Notes).'));
-  var hy = HY[H.code[h]];
-  if (hy) {
-    var hs = [{ name: 'New DTW', color: 'var(--new)', values: hy['S_NEW_' + m] }, { name: 'Ma et al.', color: 'var(--ma)', values: hy['S_MA_' + m] }];
-    if (m === 'TAN') hs.push({ name: 'The run (report)', color: 'var(--axis-ink)', values: hy.S_RUN_TAN, dash: true });
-    d.appendChild(lineChart({ title: 'Annual subsidy, irrigated fields, ' + MODEL_NAME[m] + ' (acre-ft)', x: YEARS, series: hs,
-      xticks: [1985, 1995, 2005, 2015, 2025], xname: 'Year', dec: 0 }));
-  }
+  d.appendChild(table(['Model', 'New', 'Ma', 'Change'], rows));
+  d.appendChild(el('div', { class: 'note' }, 'Acre-ft/yr, summed over the irrigated fields.'));
+  annualHa(h, d);
   // fields in this HA with the largest change
   var idx = []; for (var i = 0; i < N; i++) if (col.ha[i] === h && col.ni[i] > 0) idx.push(i);
   idx.sort(function (a, b) { return Math.abs(sn(m)[b] - sm(m)[b]) - Math.abs(sn(m)[a] - sm(m)[a]); });
@@ -986,11 +1001,21 @@ function selectHa(h, zoom) {
   }
 }
 
+// The HA's annual subsidy (selected model) and ETa, over its irrigated field-years
+function annualHa(h, d) {
+  var m = S.model, hy = HY[H.code[h]];
+  if (!hy) { d.appendChild(el('p', { class: 'note' }, 'No field here was irrigated in any year, so there are no annual series.')); return; }
+  var hs = [{ name: 'New DTW', color: 'var(--new)', values: hy['S_NEW_' + m] }, { name: 'Ma et al.', color: 'var(--ma)', values: hy['S_MA_' + m] },
+    etaSeries(hy.ETA_AF, false)];
+  d.appendChild(lineChart({ title: 'Annual subsidy and ETa, irrigated fields, ' + MODEL_NAME[m] + ' (acre-ft)',
+    sub: 'Subsidy on the left axis, ETa on the right.', x: YEARS, series: hs,
+    xticks: [1985, 1995, 2005, 2015, 2025], xname: 'Year', dec: 0, height: 190 }));
+}
+
 function selectWell(w) {
   S.sel = { type: 'well', i: w };
   requestDraw();
   var d = $('detail'); d.textContent = '';
-  d.appendChild(el('h2', null, 'Selection'));
   var h3 = el('h3'); h3.appendChild(document.createTextNode(W.mon[w] ? 'Monitoring well ' : 'NDWR well log ')); h3.appendChild(el('span', { class: 'mono' }, W.id[w])); d.appendChild(h3);
   d.appendChild(el('div', { class: 'sub' }, 'A training well of the handily DTW maps (source ' + W.src[w] + ')'));
   d.appendChild(facts([
@@ -1022,60 +1047,14 @@ function renderRanking() {
     b.appendChild(lst);
   });
 }
-function renderChecks() {
-  var sRun = 0, eAll = 0, s08 = 0, sNew = 0, cN = 0, cM = 0, dN = [], dM = [];
-  for (var i = 0; i < N; i++) {
-    if (!col.ni[i]) continue;
-    sRun += col.sr[i]; eAll += col.eta[i]; s08 += col.s08[i]; sNew += col.sn_TAN[i];
-    if (col.mn[i]) { cN += col.sn_TAN[i]; cM += col.sm_TAN[i]; dN.push(col.dn[i]); dM.push(col.dm[i]); }   // the report's comparison set
-  }
-  var lx = dN.map(function (v) { return Math.log(Math.max(v, 0.1)); }), ly = dM.map(function (v) { return Math.log(Math.max(v, 0.1)); });
-  var r = corr(lx, ly);
-  var rows = [
-    ['Tan, the run, all fields', sRun, REPORT.subsidyAll, 0, true],
-    ['ETa, irrigated field-years', eAll, REPORT.etaAll, 0, true],
-    ['Tan, run\'s map recomputed', s08, REPORT.subsidyAll, 0, false],
-    ['Tan, new DTW, all fields', sNew, REPORT.subsidyAll, 0, false],
-    ['Fields the report compared', dN.length, REPORT.nCovered, 0, false],
-    ['Those fields, Tan, new', cN, REPORT.coveredNew, 0, false],
-    ['Those fields, Tan, Ma', cM, REPORT.coveredMa, 0, false],
-    ['Median field depth, new (m)', median(dN), REPORT.medianNew, 1, false],
-    ['Median field depth, Ma (m)', median(dM), REPORT.medianMa, 1, false],
-    ['r, log field depths', r, REPORT.rLog, 2, false]
-  ];
-  var b = $('chkbody'); b.textContent = '';
-  b.appendChild(el('p', { class: 'note' }, 'Computed in this page from its data and compared with README.md, docs/GW_SUBSIDY.md and the Fig. 11 title.'));
-  var wrap = el('div', { class: 'tablewrap' }), t = el('table', { class: 'tbl' });
-  var hd = el('tr'); ['', 'App', 'Report', ''].forEach(function (h) { hd.appendChild(el('th', { scope: 'col' }, h)); });
-  var th = el('thead'); th.appendChild(hd); t.appendChild(th);
-  var tb = el('tbody');
-  rows.forEach(function (rw) {
-    var same = Number(rw[1]).toFixed(rw[3]) === Number(rw[2]).toFixed(rw[3]);
-    var tr = el('tr'); tr.appendChild(el('td', null, rw[0])); tr.appendChild(el('td', null, fmt(rw[1], rw[3]))); tr.appendChild(el('td', null, fmt(rw[2], rw[3])));
-    var chip = el('span', { class: 'chip' }), dot = el('i'); dot.style.background = same ? 'var(--good)' : 'var(--warning)'; chip.appendChild(dot);
-    chip.appendChild(document.createTextNode(same ? '✓ same' : (rw[4] ? '✕ differs' : '≈ see note'))); var td = el('td'); td.appendChild(chip); tr.appendChild(td);
-    tb.appendChild(tr);
-  });
-  t.appendChild(tb); wrap.appendChild(t); b.appendChild(wrap);
-  b.appendChild(el('p', { class: 'note', style: 'margin-top:8px' }, 'The run\'s own values match the report exactly. The report used the run\'s 2026-10-08 100 m map with Ma et al. on that grid; ' +
-    'this page uses the new 30 m map with Ma et al. on the 30 m grid, so the other lines are not expected to match. "Run\'s map recomputed" is this page\'s inputs on the run\'s map: ' +
-    'its gap to the run (+0.75%) is the recomputation error, mostly growing-season ETo in Lovelock Valley (073), Carson Desert (101) and Marys River (042). ' +
-    '"Fields the report compared" are those the report\'s Ma file (wtd_nevada.tif, Nevada only) covers. ' +
-    'Fig. 11 and docs/GW_SUBSIDY.md give the report\'s medians as new 7.2 m, Ma 7.4 m.'));
-}
-function corr(a, b) {
-  var n = a.length, ma = 0, mb = 0; for (var i = 0; i < n; i++) { ma += a[i]; mb += b[i]; } ma /= n; mb /= n;
-  var sab = 0, saa = 0, sbb = 0; for (var j = 0; j < n; j++) { var x = a[j] - ma, y = b[j] - mb; sab += x * y; saa += x * x; sbb += y * y; }
-  return sab / Math.sqrt(saa * sbb);
-}
 function renderNotes() {
   var n = $('notes'); n.textContent = '';
   [
     'Subsidy: each month, min(f × ETa, max(ETa − effective precipitation, 0)); summed over the field-years IrrMapper marks more than 50% irrigated and divided by 41 years (1985–2025). Acre-ft/yr, as in the report.',
     'f is the fraction of ETa groundwater can supply. Tan et al. (2025) parameters (d_dec, d_ext, p) come from the field\'s POLARIS texture (0–100 cm), rooting depth (200 cm for alfalfa, orchards, vineyards, forest, shrubland and wetlands; 100 cm otherwise) and April–October ETo. Banta (d_dec = 0, p = 1), Averianov (d_dec = 0, p = 3) and Shah (exponential, f = 0.02 at d_ext) use the same d_ext.',
     'New DTW: the handily NV parity map at 30 m, gs://ucrc-wtd/handily/nv/handily_dtw_nv_parity_30m.tif (2026-10-21). Every value with it, and with Ma et al., is computed with the run\'s code (scripts/gw_subsidy) on the same 2026-08-20 fields. Field f is the coverage-weighted mean of f over the 30 m pixels touching the field; fields with no pixel shallower than 16 m have f = 0.',
-    'The run (the report) used the 2026-10-08 statewide 100 m build of the same model. Its own Tan values are shown as "the run" and reproduce README.md and docs/tables/ha_gw_subsidy_new_vs_ma.csv exactly. The same code with this page\'s inputs on that map totals ' + fmt(META.summary.totals.S_R08_TAN) + ' acre-ft/yr against the run\'s 34,733 (+0.75%): the recomputation error. The uncertainty (sigma) is that build\'s; the bucket has none for the 30 m map.',
-    'Ma et al. (2026) is wtd_nevada.tif averaged from its 24 m grid onto the new map\'s 30 m grid. That file covers Nevada only; elsewhere the dataset\'s other state files (Earth Engine community catalog, projects/sat-io/open-datasets/HRES-WTD), averaged the same way, fill every pixel the new map has, so every field has a Ma value. "Only fields the report compared" keeps the ' + fmt(META.summary.n_report_set) + ' irrigated fields wtd_nevada.tif covers, the set the report compared. The report averaged Ma onto the run\'s 100 m grid, which hides narrow shallow areas: on those fields Tan with Ma gives 18,563 acre-ft/yr on that grid against ' + fmt(META.summary.report_set_totals.S_MA_TAN) + ' on the 30 m grid. The Ma et al. data are licensed CC BY-NC-ND 4.0.',
+    'The run\'s map is the 2026-10-08 statewide 100 m build of the same model, the one run nwi_t1_final_20261018 used; it is kept to compare the maps. Its uncertainty (sigma) is shown because the bucket has none for the 30 m map.',
+    'Ma et al. (2026) is wtd_nevada.tif averaged from its 24 m grid onto the new map\'s 30 m grid. That file covers Nevada only; elsewhere the dataset\'s other state files (Earth Engine community catalog, projects/sat-io/open-datasets/HRES-WTD), averaged the same way, fill every pixel the new map has, so every field has a Ma value. "Only fields the report compared" keeps the ' + fmt(META.summary.n_report_set) + ' irrigated fields wtd_nevada.tif covers, the set the report compared. The Ma et al. data are licensed CC BY-NC-ND 4.0.',
     'Training wells are the 9,448 wells the handily NV parity model was fitted to (handily_wells_train_nv_parity.csv): 8,628 NDWR well-log depths and 820 monitoring wells. Distances run from the field boundary; 0 means a well inside the field. The new map is within a median 1.9 m of them and 5.9 m of other wells (the run\'s map: 1.8 and 6.0 m).',
     'Fields are drawn with their boundaries from ' + META.geom.source + ' (data last changed ' + META.geom.last_change + '), simplified by up to ' + META.geom.simplify_m + ' m on a ' + META.geom.grid_m + ' m grid, so every outline drawn is within ' + fmt(META.geom.max_error_m, 1) + ' m of the file\'s. Fields narrower than ' + POLY_PX + ' pixels on screen are drawn as squares of their area so they stay visible. Hydrographic areas are ' + META.geom.ha_source + ', within ' + fmt(META.geom.ha_max_error_m, 1) + ' m. The DTW rasters and f for every pixel are in the Earth Engine app (gee/nwi_gw_et_explorer_app.js on branch gw-subsidy-assessments).'
   ].forEach(function (t) { n.appendChild(el('p', null, t)); });
@@ -1085,7 +1064,12 @@ function renderNotes() {
 function refresh(keepDetail) {
   applyFilters(); updateSummary(); updateLegend(); requestDraw();
   if (document.getElementById('rank').open) renderRanking();
-  if (!keepDetail && S.sel) { if (S.sel.type === 'field') selectField(S.sel.i, false); else if (S.sel.type === 'ha') selectHa(S.sel.i, false); }
+  if (!keepDetail) renderSelection();
+}
+// Redraws the panel of the selected field or HA (a well's panel never changes)
+function renderSelection() {
+  if (!S.sel) return;
+  if (S.sel.type === 'field') selectField(S.sel.i, false); else if (S.sel.type === 'ha') selectHa(S.sel.i, false);
 }
 
 function init(meta, fields, has, wells, hy, geom, hgeom) {
@@ -1093,7 +1077,7 @@ function init(meta, fields, has, wells, hy, geom, hgeom) {
   if (G.n !== N) throw new Error('fields_geom.bin has ' + G.n + ' fields and fields.json ' + N);
   if (HG.n !== H.code.length) throw new Error('has_geom.bin has ' + HG.n + ' areas and has.json ' + H.code.length);
   ['st', 'ha', 'src', 'as', 'crop', 'ni', 'tx', 'txm', 'rc', 'mc', 'mn', 'wn1', 'wn5', 'wsrc'].forEach(function (k) { col[k] = Int32Array.from(F[k]); });
-  ['ac', 'e0', 'dd', 'de', 'p', 'ddm', 'dem', 'pm', 'dn', 'dnm', 'sg', 'dm', 'dmm', 'dr', 'drm', 'eta', 'wt', 'wdtw', 'wa', 'wts', 'fr', 'sr', 'f08', 's08'].forEach(function (k) {
+  ['ac', 'e0', 'dd', 'de', 'p', 'ddm', 'dem', 'pm', 'dn', 'dnm', 'sg', 'dm', 'dmm', 'dr', 'drm', 'eta', 'wt', 'wdtw', 'wa', 'wts'].forEach(function (k) {
     col[k] = Float64Array.from(F[k].map(function (v) { return v === null ? NaN : v; }));
   });
   Object.keys(F).forEach(function (k) { if (/^(fn_|fm_|sn_|sm_)/.test(k)) col[k] = Float64Array.from(F[k].map(function (v) { return v === null ? NaN : v; })); });
@@ -1114,8 +1098,9 @@ function init(meta, fields, has, wells, hy, geom, hgeom) {
   $('lha').addEventListener('change', function (e) { S.ha = e.target.checked; requestDraw(); });
   $('lhaf').addEventListener('change', function (e) { S.haFill = e.target.checked; requestDraw(); });
   $('lwell').addEventListener('change', function (e) { S.wells = e.target.checked; updateLegend(); requestDraw(); });
+  var ts = $('tsonly'); S.tsOnly = ts.checked;   // a browser may restore the box on reload
+  ts.addEventListener('change', function () { S.tsOnly = ts.checked; renderSelection(); });
   $('rank').addEventListener('toggle', function () { if ($('rank').open) renderRanking(); });
-  $('chk').addEventListener('toggle', function () { if ($('chk').open && !$('chkbody').firstChild) renderChecks(); });
   var ids = {}; for (var j = 0; j < N; j++) ids[col.id[j].toUpperCase()] = j;
   $('find').addEventListener('keydown', function (e) {
     if (e.key !== 'Enter') return;
